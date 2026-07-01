@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Juego de Memoria</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%);
+    color: #fff;
+    padding: 20px;
+  }
+
+  h1 {
+    margin: 0 0 4px;
+    font-size: 2rem;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  .subtitle {
+    opacity: 0.85;
+    margin-bottom: 16px;
+    font-size: 0.95rem;
+  }
+
+  .stats {
+    display: flex;
+    gap: 24px;
+    margin-bottom: 18px;
+    font-size: 1.1rem;
+  }
+
+  .stats span {
+    background: rgba(255,255,255,0.15);
+    padding: 8px 16px;
+    border-radius: 10px;
+    backdrop-filter: blur(4px);
+  }
+
+  #board {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    perspective: 1000px;
+  }
+
+  .card {
+    width: 80px;
+    height: 80px;
+    position: relative;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transition: transform 0.5s;
+  }
+
+  .card.flipped {
+    transform: rotateY(180deg);
+  }
+
+  .card.matched {
+    transform: rotateY(180deg);
+    opacity: 0.6;
+  }
+
+  .card-face {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 12px;
+    backface-visibility: hidden;
+    font-size: 2.2rem;
+  }
+
+  .card-back {
+    background: linear-gradient(145deg, #ffd54f, #ff9800);
+    box-shadow: 0 4px 10px rgba(0,0,0,0.25);
+  }
+
+  .card-back::after {
+    content: "?";
+    color: rgba(255,255,255,0.8);
+    font-weight: bold;
+    font-size: 2rem;
+  }
+
+  .card-front {
+    background: #ffffff;
+    color: #222;
+    transform: rotateY(180deg);
+    box-shadow: 0 4px 10px rgba(0,0,0,0.25);
+  }
+
+  .card.matched .card-front {
+    background: #c8f7c5;
+  }
+
+  #controls {
+    margin-top: 22px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  button {
+    background: #fff;
+    color: #2575fc;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 8px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+
+  button:hover {
+    transform: translateY(-2px);
+  }
+
+  select {
+    padding: 9px 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+
+  #win-message {
+    margin-top: 16px;
+    font-size: 1.3rem;
+    font-weight: bold;
+    text-align: center;
+    min-height: 1.6em;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  @media (max-width: 480px) {
+    .card { width: 64px; height: 64px; }
+    .card-face { font-size: 1.7rem; }
+  }
+</style>
+</head>
+<body>
+  <h1>🧠 Juego de Memoria</h1>
+  <p class="subtitle">Encuentra todas las parejas con los menos intentos posibles</p>
+
+  <div class="stats">
+    <span>⏱️ Tiempo: <span id="timer">0s</span></span>
+    <span>🔁 Movimientos: <span id="moves">0</span></span>
+    <span>🏆 Mejor: <span id="best">--</span></span>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="win-message"></div>
+
+  <div id="controls">
+    <select id="difficulty">
+      <option value="8">Fácil (4x4)</option>
+      <option value="18">Difícil (6x6)</option>
+    </select>
+    <button id="restart">🔄 Reiniciar</button>
+  </div>
+
+<script>
+const EMOJIS = ['🐶','🐱','🦊','🐻','🐼','🐸','🐵','🦁','🐷','🐰','🐨','🐔','🦄','🐙','🦋','🐢','🐬','🦖'];
+
+const board = document.getElementById('board');
+const timerEl = document.getElementById('timer');
+const movesEl = document.getElementById('moves');
+const bestEl = document.getElementById('best');
+const winMsg = document.getElementById('win-message');
+const difficultySelect = document.getElementById('difficulty');
+const restartBtn = document.getElementById('restart');
+
+let flipped = [];
+let matchedCount = 0;
+let totalPairs = 0;
+let moves = 0;
+let seconds = 0;
+let timerInterval = null;
+let lock = false;
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function bestKey(pairs) {
+  return `memoria-best-${pairs}`;
+}
+
+function loadBest(pairs) {
+  const val = localStorage.getItem(bestKey(pairs));
+  bestEl.textContent = val ? `${val} mov.` : '--';
+}
+
+function saveBestIfNeeded(pairs) {
+  const key = bestKey(pairs);
+  const prev = localStorage.getItem(key);
+  if (!prev || moves < parseInt(prev, 10)) {
+    localStorage.setItem(key, moves);
+    loadBest(pairs);
+    return true;
+  }
+  return false;
+}
+
+function startTimer() {
+  clearInterval(timerInterval);
+  seconds = 0;
+  timerEl.textContent = '0s';
+  timerInterval = setInterval(() => {
+    seconds++;
+    timerEl.textContent = `${seconds}s`;
+  }, 1000);
+}
+
+function stopTimer() {
+  clearInterval(timerInterval);
+}
+
+function buildBoard() {
+  const pairCount = parseInt(difficultySelect.value, 10);
+  totalPairs = pairCount;
+  matchedCount = 0;
+  moves = 0;
+  flipped = [];
+  lock = false;
+  movesEl.textContent = '0';
+  winMsg.textContent = '';
+
+  const cols = pairCount === 8 ? 4 : 6;
+  board.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+
+  const chosenEmojis = EMOJIS.slice(0, pairCount);
+  const deck = shuffle([...chosenEmojis, ...chosenEmojis]);
+
+  board.innerHTML = '';
+  deck.forEach((emoji) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.dataset.emoji = emoji;
+    card.innerHTML = `
+      <div class="card-face card-back"></div>
+      <div class="card-face card-front">${emoji}</div>
+    `;
+    card.addEventListener('click', () => onCardClick(card));
+    board.appendChild(card);
+  });
+
+  loadBest(pairCount);
+  startTimer();
+}
+
+function onCardClick(card) {
+  if (lock) return;
+  if (card.classList.contains('flipped') || card.classList.contains('matched')) return;
+  if (flipped.length === 2) return;
+
+  card.classList.add('flipped');
+  flipped.push(card);
+
+  if (flipped.length === 2) {
+    moves++;
+    movesEl.textContent = moves;
+    const [a, b] = flipped;
+    if (a.dataset.emoji === b.dataset.emoji) {
+      a.classList.add('matched');
+      b.classList.add('matched');
+      flipped = [];
+      matchedCount++;
+      if (matchedCount === totalPairs) {
+        stopTimer();
+        const newRecord = saveBestIfNeeded(totalPairs);
+        winMsg.textContent = newRecord
+          ? `🎉 ¡Nuevo récord! ${moves} movimientos en ${seconds}s`
+          : `🎉 ¡Completado en ${moves} movimientos y ${seconds}s!`;
+      }
+    } else {
+      lock = true;
+      setTimeout(() => {
+        a.classList.remove('flipped');
+        b.classList.remove('flipped');
+        flipped = [];
+        lock = false;
+      }, 800);
+    }
+  }
+}
+
+restartBtn.addEventListener('click', buildBoard);
+difficultySelect.addEventListener('change', buildBoard);
+
+buildBoard();
+</script>
+</body>
+</html>
